@@ -24,18 +24,14 @@
       z-index: 1000;
     }
     /* 1本指の動作切り替え・初期状態へ戻すボタン */
-    #target-controls, #frame-size-controls {
+    #frame-size-controls {
       display: flex;
       flex-basis: 100%;
       justify-content: flex-end;
       flex-wrap: wrap;
       gap: 8px;
     }
-    #ar-controls button[aria-pressed="true"] {
-      background-color: #007d7b;
-      border-color: white;
-    }
-    #mode-btn, #reset-btn, #select-rabbit-btn, #select-frame-btn, #frame-smaller-btn, #frame-larger-btn {
+    #mode-btn, #reset-btn, #frame-smaller-btn, #frame-larger-btn {
       min-height: 44px;
       padding: 8px 14px;
       font-size: 14px;
@@ -110,10 +106,6 @@
 <body>
 
   <div id="ar-controls" role="group" aria-label="AR画像の操作">
-    <div id="target-controls" role="group" aria-label="操作する画像">
-      <button id="select-rabbit-btn" aria-pressed="true">ラビットを操作</button>
-      <button id="select-frame-btn" aria-pressed="false">フレームを操作</button>
-    </div>
     <button id="mode-btn">1本指：移動</button>
     <button id="reset-btn">オブジェクトをもとに戻す</button>
     <div id="frame-size-controls" role="group" aria-label="フレームのサイズ調整">
@@ -203,6 +195,76 @@ function pointOnImage(point, node) {
   // 画像の外や真横からつかむときは、画面と平行な平面を使う。
   if (Math.abs(local.x) > width * 0.6 || Math.abs(local.y) > height * 0.6) return null;
   return hit;
+}
+
+// 画像のアルファ情報は読み込み時に用意し、触れた瞬間の画像解析を避ける。
+const imagePixels = new WeakMap();
+const objectImages = {
+  'frame-object': document.getElementById('frame-ar-img'),
+  'rabbit-object': document.getElementById('rabbit-ar-img')
+};
+function cacheImagePixels(image) {
+  if (!image.complete || !image.naturalWidth) return;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d', {willReadFrequently: true});
+    context.drawImage(image, 0, 0);
+    imagePixels.set(image, context.getImageData(0, 0, canvas.width, canvas.height));
+  } catch (error) {
+    imagePixels.set(image, null);
+  }
+}
+Object.values(objectImages).forEach(image => {
+  image.addEventListener('load', () => cacheImagePixels(image));
+  cacheImagePixels(image);
+});
+
+function ownerOfHit(hit) {
+  for (let node = hit.object; node; node = node.parent) {
+    if (!node.visible) return null;
+    const owner = arObjects.find(object => object.object3D === node);
+    if (owner) return owner;
+  }
+  return null;
+}
+
+function isOpaqueHit(hit, object) {
+  const pixels = imagePixels.get(objectImages[object.id]);
+  // アルファを読めない場合も、フレームの透明な中央で選択を奪わない。
+  if (!pixels) return object.id === 'rabbit-object';
+  if (!hit.uv) return false;
+  const map = hit.object.material && hit.object.material.map;
+  const v = !map || map.flipY ? 1 - hit.uv.y : hit.uv.y;
+  const x = Math.max(0, Math.min(pixels.width - 1, Math.floor(hit.uv.x * pixels.width)));
+  const y = Math.max(0, Math.min(pixels.height - 1, Math.floor(v * pixels.height)));
+  return pixels.data[(y * pixels.width + x) * 4 + 3] > 16;
+}
+
+function objectAtPoint(point) {
+  if (!pointerRay(point)) return null;
+  const hits = raycaster.intersectObjects(arObjects.map(object => object.object3D), true)
+    .map(hit => ({hit, object: ownerOfHit(hit)}))
+    .filter(candidate => candidate.object)
+    .sort((a, b) => Number(b.object.id === 'rabbit-object') - Number(a.object.id === 'rabbit-object') ||
+      a.hit.distance - b.hit.distance);
+  const visible = hits.find(candidate => isOpaqueHit(candidate.hit, candidate.object));
+  return visible ? visible.object : null;
+}
+
+function pickObject(point) {
+  const exact = objectAtPoint(point);
+  if (exact) return exact;
+  // 縁や細い耳を正確に狙わなくても、指先の約18px以内をつかめる。
+  const offsets = [[-12,-12],[12,-12],[-12,12],[12,12],[-18,0],[18,0],[0,-18],[0,18]];
+  for (const [x, y] of offsets) {
+    const nearby = objectAtPoint({x: point.x + x, y: point.y + y});
+    if (nearby) return nearby;
+  }
+  // 何もない部分では直前に触れた対象を続けて操作できる。
+  const previous = document.getElementById(selectedObjectId);
+  return previous && previous.object3D && previous.object3D.visible ? previous : null;
 }
 
 function isControlTarget(target) {
@@ -323,22 +385,13 @@ const initialPositions = {
 };
 let selectedObjectId = 'rabbit-object';
 
-function selectObject(id) {
-  finishGesture();
-  selectedObjectId = id;
-  document.getElementById('select-rabbit-btn').setAttribute('aria-pressed', String(id === 'rabbit-object'));
-  document.getElementById('select-frame-btn').setAttribute('aria-pressed', String(id === 'frame-object'));
-}
-document.getElementById('select-rabbit-btn').addEventListener('click', () => selectObject('rabbit-object'));
-document.getElementById('select-frame-btn').addEventListener('click', () => selectObject('frame-object'));
-
 function resizeFrame(factor) {
   finishGesture();
   const frame = document.getElementById('frame-object');
   const size = Math.max(0.2, Math.min(5, frame.object3D.scale.x * factor));
   frame.object3D.scale.set(size, size, 1);
   syncTransform(frame);
-  selectObject('frame-object');
+  selectedObjectId = 'frame-object';
 }
 document.getElementById('frame-smaller-btn').addEventListener('click', () => resizeFrame(1 / 1.15));
 document.getElementById('frame-larger-btn').addEventListener('click', () => resizeFrame(1.15));
@@ -354,7 +407,7 @@ document.getElementById('reset-btn').addEventListener('click', function() {
   });
   oneFingerMode = 'move';
   modeBtn.textContent = '1本指：移動';
-  selectObject('rabbit-object');
+  selectedObjectId = 'rabbit-object';
 });
 
 window.addEventListener('touchstart', function(event) {
@@ -362,10 +415,9 @@ window.addEventListener('touchstart', function(event) {
   const touches = activeTouches(event);
   if (!touches.length) return;
   if (!arObject) {
-    // 操作対象はボタンで選択。カメラ画面のどこからでも、選んだ画像をつかめる。
-    // フレーム中央の透明部分でもラビットの選択を妨げない。
-    const selected = document.getElementById(selectedObjectId);
-    arObject = selected && selected.object3D && selected.object3D.visible ? selected : null;
+    const first = event.changedTouches[0] || touches[0];
+    arObject = pickObject({x: first.clientX, y: first.clientY});
+    if (arObject) selectedObjectId = arObject.id;
   }
   if (!arObject) return;
   event.preventDefault();
