@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>AR13 — 富山大和とブルーラビットのお正月</title>
+  <script src="https://aframe.io/releases/1.2.0/aframe.min.js"></script>
+  <script src="https://raw.githack.com/AR-js-org/AR.js/master/aframe/build/aframe-ar.js"></script>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      touch-action: none; /* ブラウザ標準のスクロールや引っ張りリフレッシュを禁止 */
+    }
+    #ar-controls {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      left: 12px;
+      right: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 8px;
+      z-index: 1000;
+    }
+    /* 1本指の動作切り替え・初期状態へ戻すボタン */
+    #target-controls, #frame-size-controls {
+      display: flex;
+      flex-basis: 100%;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    #ar-controls button[aria-pressed="true"] {
+      background-color: #007d7b;
+      border-color: white;
+    }
+    #mode-btn, #reset-btn, #select-rabbit-btn, #select-frame-btn, #frame-smaller-btn, #frame-larger-btn {
+      min-height: 44px;
+      padding: 8px 14px;
+      font-size: 14px;
+      background-color: rgba(0,0,0,0.5);
+      color: white;
+      border: 1px solid rgba(255,255,255,0.6);
+      border-radius: 20px;
+      cursor: pointer;
+      z-index: 1000;
+    }
+    /* 撮影ボタンのスタイル */
+    #snap-btn {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 12px 24px;
+      font-size: 16px;
+      background-color: #ff69b4;
+      color: white;
+      border: none;
+      border-radius: 25px;
+      cursor: pointer;
+      z-index: 1000;
+      box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+      font-weight: bold;
+    }
+    #snap-btn:active {
+      background-color: #ff1493;
+    }
+    /* 撮影した写真のプレビュー画面 */
+    #preview {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.92);
+      z-index: 2000;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 16px;
+      box-sizing: border-box;
+    }
+    #preview.show { display: flex; }
+    #preview img {
+      max-width: 100%;
+      max-height: 70vh;
+      border-radius: 8px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+    }
+    #preview p {
+      color: white;
+      font-size: 13px;
+      margin: 0;
+      text-align: center;
+    }
+    #preview .btn-row { display: flex; gap: 12px; }
+    #preview button {
+      padding: 12px 24px;
+      font-size: 16px;
+      border: none;
+      border-radius: 25px;
+      cursor: pointer;
+      font-weight: bold;
+      color: white;
+      background-color: #ff69b4;
+    }
+    #preview button.secondary { background-color: #666; }
+  </style>
+</head>
+<body>
+
+  <div id="ar-controls" role="group" aria-label="AR画像の操作">
+    <div id="target-controls" role="group" aria-label="操作する画像">
+      <button id="select-rabbit-btn" aria-pressed="true">ラビットを操作</button>
+      <button id="select-frame-btn" aria-pressed="false">フレームを操作</button>
+    </div>
+    <button id="mode-btn">1本指：移動</button>
+    <button id="reset-btn">オブジェクトをもとに戻す</button>
+    <div id="frame-size-controls" role="group" aria-label="フレームのサイズ調整">
+      <button id="frame-smaller-btn">− フレームを小さく</button>
+      <button id="frame-larger-btn">＋ フレームを大きく</button>
+    </div>
+  </div>
+  <button id="snap-btn">写真を撮る</button>
+
+  <div id="preview">
+    <img id="preview-img" alt="撮影した写真">
+    <p id="preview-hint">「保存」を押すか、画像を長押しして保存してください</p>
+    <div class="btn-row">
+      <button id="save-btn">保存</button>
+      <button id="close-btn" class="secondary">閉じる</button>
+    </div>
+  </div>
+
+  <a-scene embedded renderer="sortObjects: true;" arjs="sourceType: webcam; debugUIEnabled: false;" screenshot>
+    <a-assets>
+      <img id="frame-ar-img" src="new-year-frame-ar.png?v=20261218">
+      <img id="rabbit-ar-img" src="blue-rabbit-new-year-ar.png?v=20261218">
+    </a-assets>
+
+    <a-image id="frame-object" src="#frame-ar-img" position="0 0 -4" width="1.8" height="3.2" material="transparent: true; depthTest: false; depthWrite: false; side: double"></a-image>
+    <a-image id="rabbit-object" src="#rabbit-ar-img" position="0.2 -0.35 -4" width="1.15" height="1.15" material="transparent: true; depthTest: false; depthWrite: false; side: double"></a-image>
+
+    <a-entity camera></a-entity>
+  </a-scene>
+
+<script>
+// ==========================================
+// 1. 指操作（1本：移動または立体回転 / 2本：拡大縮小＋移動＋ひねり回転 / 3本：移動）
+// ==========================================
+let arObject = null;
+const arObjects = [document.getElementById('frame-object'), document.getElementById('rabbit-object')];
+const sceneEl = document.querySelector('a-scene');
+const THREE = AFRAME.THREE;
+const OBJECT_Z = -4;
+const ROTATE_SPEED = 0.5;
+const DEG = Math.PI / 180;
+const raycaster = new THREE.Raycaster();
+const touchPoint = new THREE.Vector2();
+const dragPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -OBJECT_Z);
+const spinAxis = new THREE.Vector3(0, 0, 1);
+let gesture = null;
+let oneFingerMode = 'move';
+const modeBtn = document.getElementById('mode-btn');
+
+// 実際の投影行列で画面座標を奥行き一定の平面へ変換する。
+// 横と縦で別々の比率を持つARカメラでも、指と同じ位置へ移動する。
+function pointerRay(point) {
+  const camera = sceneEl.camera;
+  const canvas = sceneEl.canvas;
+  if (!camera || !canvas) return null;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  touchPoint.set(
+    ((point.x - rect.left) / rect.width) * 2 - 1,
+    -((point.y - rect.top) / rect.height) * 2 + 1
+  );
+  sceneEl.object3D.updateMatrixWorld(true);
+  camera.updateMatrixWorld(true);
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  raycaster.setFromCamera(touchPoint, camera);
+  return raycaster.ray;
+}
+
+function pointOnDragPlane(point, depth = OBJECT_Z) {
+  const ray = pointerRay(point);
+  if (!ray) return null;
+  dragPlane.set(new THREE.Vector3(0, 0, 1), -depth);
+  return ray.intersectPlane(dragPlane, new THREE.Vector3());
+}
+
+function pointOnImage(point, node) {
+  const ray = pointerRay(point);
+  if (!ray) return null;
+  dragPlane.setFromNormalAndCoplanarPoint(
+    new THREE.Vector3(0, 0, 1).applyQuaternion(node.quaternion), node.position
+  );
+  const hit = ray.intersectPlane(dragPlane, new THREE.Vector3());
+  if (!hit || hit.distanceTo(ray.origin) < 0.1) return null;
+  const local = node.worldToLocal(hit.clone());
+  const width = Number(arObject.getAttribute('width')) || 1.8;
+  const height = Number(arObject.getAttribute('height')) || 1.8;
+  // 画像の外や真横からつかむときは、画面と平行な平面を使う。
+  if (Math.abs(local.x) > width * 0.6 || Math.abs(local.y) > height * 0.6) return null;
+  return hit;
+}
+
+function isControlTarget(target) {
+  return target && target.closest && target.closest('button, #preview');
+}
+
+function activeTouches(event) {
+  return Array.from(event.touches)
+    .filter(touch => !isControlTarget(touch.target))
+    .sort((a, b) => a.identifier - b.identifier);
+}
+
+function centroid(touches) {
+  let x = 0, y = 0;
+  for (const touch of touches) { x += touch.clientX; y += touch.clientY; }
+  return {x: x / touches.length, y: y / touches.length};
+}
+
+function distance(touches) {
+  return Math.hypot(
+    touches[0].clientX - touches[1].clientX,
+    touches[0].clientY - touches[1].clientY
+  );
+}
+
+function touchAngle(touches) {
+  return Math.atan2(
+    touches[1].clientY - touches[0].clientY,
+    touches[1].clientX - touches[0].clientX
+  );
+}
+
+function angleStep(angle) {
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
+
+// 操作中はobject3Dへ直接反映し、終了時だけA-Frameの属性へ同期する。
+// 毎回の文字列解析・componentchangedイベントを避ける。
+function syncTransform(object) {
+  if (!object) return;
+  const node = object.object3D;
+  object.setAttribute('position', {x: node.position.x, y: node.position.y, z: node.position.z});
+  object.setAttribute('rotation', {
+    x: node.rotation.x / DEG, y: node.rotation.y / DEG, z: node.rotation.z / DEG
+  });
+  object.setAttribute('scale', {x: node.scale.x, y: node.scale.y, z: node.scale.z});
+}
+
+function finishGesture() {
+  syncTransform(arObject);
+  gesture = null;
+  arObject = null;
+}
+
+function startGesture(touches) {
+  if (!touches.length) { finishGesture(); return; }
+  if (!arObject) return;
+  const center = centroid(touches);
+  const node = arObject.object3D;
+  const anchor = pointOnImage(center, node) || pointOnDragPlane(center);
+  if (!anchor) { gesture = null; return; }
+  gesture = {
+    object: arObject,
+    identifiers: touches.map(touch => touch.identifier),
+    count: touches.length,
+    center,
+    localAnchor: node.worldToLocal(anchor.clone()),
+    quaternion: node.quaternion.clone(),
+    scale: node.scale.clone(),
+    dist: touches.length === 2 ? distance(touches) : 0,
+    lastAngle: touches.length === 2 ? touchAngle(touches) : 0,
+    turn: 0
+  };
+}
+
+function updateGesture(touches) {
+  const node = gesture.object.object3D;
+  const center = centroid(touches);
+  if (gesture.count === 1 && oneFingerMode === 'rotate') {
+    const delta = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+      (center.y - gesture.center.y) * ROTATE_SPEED * DEG,
+      (center.x - gesture.center.x) * ROTATE_SPEED * DEG,
+      0, 'YXZ'
+    ));
+    node.quaternion.copy(gesture.quaternion).premultiply(delta);
+    return;
+  }
+
+  if (gesture.count === 2 && gesture.dist > 0) {
+    const nextAngle = touchAngle(touches);
+    gesture.turn += angleStep(nextAngle - gesture.lastAngle);
+    gesture.lastAngle = nextAngle;
+    const scale = Math.max(0.2, Math.min(5, gesture.scale.x * distance(touches) / gesture.dist));
+    const factor = scale / gesture.scale.x;
+    const spin = new THREE.Quaternion().setFromAxisAngle(spinAxis, -gesture.turn);
+    node.scale.copy(gesture.scale).multiplyScalar(factor);
+    node.scale.z = gesture.scale.z;
+    node.quaternion.copy(gesture.quaternion).premultiply(spin);
+  }
+  // 最初につかんだ画像上の点を指の下へ戻す。傾けた画像の奥行きも考慮し、
+  // 2本指で拡大・回転しても、指の間から画像が逃げないようにする。
+  const offset = gesture.localAnchor.clone().multiply(node.scale).applyQuaternion(node.quaternion);
+  const anchor = pointOnDragPlane(center, OBJECT_Z + offset.z);
+  if (!anchor) return;
+  node.position.copy(anchor).sub(offset);
+  node.position.z = OBJECT_Z;
+}
+
+modeBtn.addEventListener('click', function() {
+  finishGesture();
+  oneFingerMode = oneFingerMode === 'move' ? 'rotate' : 'move';
+  modeBtn.textContent = oneFingerMode === 'move' ? '1本指：移動' : '1本指：回転';
+});
+
+const initialPositions = {
+  'frame-object': [0, 0, OBJECT_Z],
+  'rabbit-object': [0.2, -0.35, OBJECT_Z]
+};
+let selectedObjectId = 'rabbit-object';
+
+function selectObject(id) {
+  finishGesture();
+  selectedObjectId = id;
+  document.getElementById('select-rabbit-btn').setAttribute('aria-pressed', String(id === 'rabbit-object'));
+  document.getElementById('select-frame-btn').setAttribute('aria-pressed', String(id === 'frame-object'));
+}
+document.getElementById('select-rabbit-btn').addEventListener('click', () => selectObject('rabbit-object'));
+document.getElementById('select-frame-btn').addEventListener('click', () => selectObject('frame-object'));
+
+function resizeFrame(factor) {
+  finishGesture();
+  const frame = document.getElementById('frame-object');
+  const size = Math.max(0.2, Math.min(5, frame.object3D.scale.x * factor));
+  frame.object3D.scale.set(size, size, 1);
+  syncTransform(frame);
+  selectObject('frame-object');
+}
+document.getElementById('frame-smaller-btn').addEventListener('click', () => resizeFrame(1 / 1.15));
+document.getElementById('frame-larger-btn').addEventListener('click', () => resizeFrame(1.15));
+
+document.getElementById('reset-btn').addEventListener('click', function() {
+  gesture = null;
+  arObject = null;
+  arObjects.forEach(object => {
+    object.object3D.position.fromArray(initialPositions[object.id]);
+    object.object3D.rotation.set(0, 0, 0, 'YXZ');
+    object.object3D.scale.set(1, 1, 1);
+    syncTransform(object);
+  });
+  oneFingerMode = 'move';
+  modeBtn.textContent = '1本指：移動';
+  selectObject('rabbit-object');
+});
+
+window.addEventListener('touchstart', function(event) {
+  if (isControlTarget(event.target)) return;
+  const touches = activeTouches(event);
+  if (!touches.length) return;
+  if (!arObject) {
+    // 操作対象はボタンで選択。カメラ画面のどこからでも、選んだ画像をつかめる。
+    // フレーム中央の透明部分でもラビットの選択を妨げない。
+    const selected = document.getElementById(selectedObjectId);
+    arObject = selected && selected.object3D && selected.object3D.visible ? selected : null;
+  }
+  if (!arObject) return;
+  event.preventDefault();
+  startGesture(touches);
+}, {passive: false});
+
+window.addEventListener('touchmove', function(event) {
+  if (!gesture || isControlTarget(event.target)) return;
+  const touches = activeTouches(event);
+  event.preventDefault();
+  if (touches.length !== gesture.count ||
+      touches.some((touch, index) => touch.identifier !== gesture.identifiers[index])) {
+    startGesture(touches);
+    return;
+  }
+  updateGesture(touches);
+}, {passive: false});
+
+window.addEventListener('touchend', function(event) {
+  if (gesture) startGesture(activeTouches(event));
+});
+window.addEventListener('touchcancel', finishGesture);
+
+// フレームを最後面、ラビットを前面に固定し、回転中も画像が欠けないようにする。
+arObjects.forEach(object => {
+  function configureLayer() {
+    const mesh = object.getObject3D('mesh');
+    if (!mesh) return;
+    const order = object.id === 'frame-object' ? 0 : 1;
+    object.object3D.renderOrder = order;
+    mesh.traverse(node => {
+      node.renderOrder = order;
+      if (!node.isMesh) return;
+      const materials = Array.isArray(node.material) ? node.material : [node.material];
+      materials.forEach(material => {
+        material.transparent = true;
+        material.depthWrite = false;
+        material.depthTest = false;
+        material.side = AFRAME.THREE.DoubleSide;
+        material.needsUpdate = true;
+      });
+    });
+  }
+  object.addEventListener('object3dset', configureLayer);
+  object.addEventListener('materialtextureloaded', configureLayer);
+  object.addEventListener('componentchanged', event => {
+    if (event.detail.name === 'material') configureLayer();
+  });
+  configureLayer();
+});
+
+
+// ==========================================
+// 2. 写真撮影（画面に映っているとおりに合成 → プレビュー → 保存）
+// ==========================================
+const previewEl = document.getElementById('preview');
+const previewImg = document.getElementById('preview-img');
+let capturedDataUrl = null;
+
+// 画面上の要素の位置と大きさを、合成用キャンバスの座標に変換する
+function rectOf(el, dpr) {
+  const r = el.getBoundingClientRect();
+  return { x: r.left * dpr, y: r.top * dpr, w: r.width * dpr, h: r.height * dpr };
+}
+
+document.getElementById('snap-btn').addEventListener('click', function() {
+  const scene = document.querySelector('a-scene');
+  const video = document.querySelector('video');
+  if (!scene || !scene.canvas || !scene.renderer || !video || !video.videoWidth) {
+    alert('AR機能の読み込み中です。数秒待ってからもう一度押してください。');
+    return;
+  }
+
+  // 画面と同じ縦横比・端末の解像度で合成する
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const mergeCanvas = document.createElement('canvas');
+  mergeCanvas.width = Math.round(window.innerWidth * dpr);
+  mergeCanvas.height = Math.round(window.innerHeight * dpr);
+  const ctx = mergeCanvas.getContext('2d');
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, mergeCanvas.width, mergeCanvas.height);
+
+  // 1) カメラ映像を、画面に表示されている位置・大きさのまま描く
+  const vr = rectOf(video, dpr);
+  ctx.drawImage(video, vr.x, vr.y, vr.w, vr.h);
+
+  // 2) AR画像を描き直してから、画面に表示されている位置・大きさのまま重ねる
+  scene.renderer.render(scene.object3D, scene.camera);
+  const cr = rectOf(scene.canvas, dpr);
+  ctx.drawImage(scene.canvas, cr.x, cr.y, cr.w, cr.h);
+
+  try {
+    capturedDataUrl = mergeCanvas.toDataURL('image/png');
+  } catch (e) {
+    alert('写真を作成できませんでした。スマートフォンのスクリーンショット機能で撮影してください。');
+    return;
+  }
+  previewImg.src = capturedDataUrl;
+  previewEl.classList.add('show');
+});
+
+document.getElementById('close-btn').addEventListener('click', function() {
+  previewEl.classList.remove('show');
+});
+
+// data URL → Blob（保存・共有用）
+function dataUrlToBlob(dataUrl) {
+  const [head, body] = dataUrl.split(',');
+  const mime = head.match(/:(.*?);/)[1];
+  const bin = atob(body);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+document.getElementById('save-btn').addEventListener('click', async function() {
+  if (!capturedDataUrl) return;
+  const fileName = 'ar-photo_' + Date.now() + '.png';
+  const blob = dataUrlToBlob(capturedDataUrl);
+  const file = new File([blob], fileName, { type: 'image/png' });
+
+  // iPhone / iPad / Android：共有シートを開き「画像を保存」で写真アプリに保存できる
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return; // ユーザーがキャンセルした
+    }
+  }
+
+  // パソコンなど：ファイルとしてダウンロード
+  try {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.download = fileName;
+    link.href = url;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) {
+    alert('自動保存ができない環境です。画像を長押しして「写真に追加」を選んでください。');
+  }
+});
+</script>
+</body>
+</html>
+
