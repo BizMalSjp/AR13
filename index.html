@@ -38,7 +38,7 @@
       flex-wrap: wrap;
       gap: 8px;
     }
-    #mode-btn, #reset-btn, #frame-smaller-btn, #frame-larger-btn {
+    #mode-btn, #reset-btn, #frame-larger-btn {
       min-height: 44px;
       padding: 8px 14px;
       font-size: 14px;
@@ -118,7 +118,6 @@
     <button id="mode-btn">1本指：移動</button>
     <button id="reset-btn">オブジェクトをもとに戻す</button>
     <div id="frame-size-controls" role="group" aria-label="フレームのサイズ調整">
-      <button id="frame-smaller-btn">− フレームを小さく</button>
       <button id="frame-larger-btn">＋ フレームを大きく</button>
     </div>
   </div>
@@ -468,7 +467,6 @@ function resizeFrame(factor) {
   syncTransform(frame);
   selectedObjectId = 'frame-object';
 }
-document.getElementById('frame-smaller-btn').addEventListener('click', () => resizeFrame(1 / 1.15));
 document.getElementById('frame-larger-btn').addEventListener('click', () => resizeFrame(1.15));
 
 document.getElementById('reset-btn').addEventListener('click', function() {
