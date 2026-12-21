@@ -400,6 +400,8 @@ let frameFitKey = '';
 // 上448pxは凧と梅、下288pxは羽子板・こま・ロゴ。その間の直線だけを伸ばす。
 // 同じ画像のUVを3つの帯へ割り当てるため、飾りの縦横比や透明部分のタッチ判定を保てる。
 const FRAME_SLICE_ROWS = [0, 448 / 1024, 736 / 1024, 1];
+// 画像外周の透明部分による隙間を減らすため、画面に合わせたサイズより少し広げる。
+const FRAME_EDGE_SCALE = 1.04;
 function buildFrameSliceGeometry({width, height, topHeight, bottomHeight}) {
   const geometry = new THREE.PlaneGeometry(1, 1, 1, 3);
   const rows = [height / 2, height / 2 - topHeight, -height / 2 + bottomHeight, -height / 2];
@@ -476,9 +478,9 @@ function fitFrameToViewport(force = false, now = null) {
     if (now - pendingFrameFitSince < 500) return false;
   }
 
-  const pixelWidth = Math.min(availableWidth, availableHeight * aspect);
+  const pixelWidth = Math.min(availableWidth, availableHeight * aspect) * FRAME_EDGE_SCALE;
   const originalPixelHeight = pixelWidth / aspect;
-  const pixelHeight = availableHeight;
+  const pixelHeight = availableHeight * FRAME_EDGE_SCALE;
   const center = {x: (bounds.left + bounds.right) / 2, y: (bounds.top + bounds.bottom) / 2};
   const upperLeft = pointOnDragPlane({x: center.x - pixelWidth / 2, y: center.y - pixelHeight / 2});
   const lowerRight = pointOnDragPlane({x: center.x + pixelWidth / 2, y: center.y + pixelHeight / 2});
