@@ -198,8 +198,9 @@ function pointOnImage(point, node) {
   const hit = ray.intersectPlane(dragPlane, new THREE.Vector3());
   if (!hit || hit.distanceTo(ray.origin) < 0.1) return null;
   const local = node.worldToLocal(hit.clone());
-  const width = Number(arObject.getAttribute('width')) || 1.8;
-  const height = Number(arObject.getAttribute('height')) || 1.8;
+  const geometry = arObject.getAttribute('geometry');
+  const width = Number(geometry && geometry.width) || Number(arObject.getAttribute('width')) || 1.8;
+  const height = Number(geometry && geometry.height) || Number(arObject.getAttribute('height')) || 1.8;
   // 画像の外や真横からつかむときは、画面と平行な平面を使う。
   if (Math.abs(local.x) > width * 0.6 || Math.abs(local.y) > height * 0.6) return null;
   return hit;
@@ -399,17 +400,11 @@ let frameFitKey = '';
 // 上448pxは凧と梅、下288pxは羽子板・こま・ロゴ。その間の直線だけを伸ばす。
 // 同じ画像のUVを3つの帯へ割り当てるため、飾りの縦横比や透明部分のタッチ判定を保てる。
 const FRAME_SLICE_ROWS = [0, 448 / 1024, 736 / 1024, 1];
-let frameSliceLayout = null;
-let frameSliceGeometry = null;
-function applyFrameSlices() {
-  if (!frameSliceLayout) return;
-  const mesh = document.getElementById('frame-object').getObject3D('mesh');
-  if (!mesh || !mesh.isMesh) return;
-  if (!frameSliceGeometry) frameSliceGeometry = new THREE.PlaneGeometry(1, 1, 1, 3);
-  const {width, height, topHeight, bottomHeight} = frameSliceLayout;
+function buildFrameSliceGeometry({width, height, topHeight, bottomHeight}) {
+  const geometry = new THREE.PlaneGeometry(1, 1, 1, 3);
   const rows = [height / 2, height / 2 - topHeight, -height / 2 + bottomHeight, -height / 2];
-  const positions = frameSliceGeometry.getAttribute('position');
-  const uv = frameSliceGeometry.getAttribute('uv');
+  const positions = geometry.getAttribute('position');
+  const uv = geometry.getAttribute('uv');
   rows.forEach((y, row) => {
     for (let column = 0; column < 2; column++) {
       const index = row * 2 + column;
@@ -419,13 +414,24 @@ function applyFrameSlices() {
   });
   positions.needsUpdate = true;
   uv.needsUpdate = true;
-  frameSliceGeometry.computeBoundingBox();
-  frameSliceGeometry.computeBoundingSphere();
-  // A-Frameが共有管理する元のgeometryは破棄せず、専用geometryを再利用する。
-  mesh.geometry = frameSliceGeometry;
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
 }
 
-function fitFrameToViewport(force = false) {
+// geometryの生成・再生成・破棄をA-Frameへ統一する。
+// 外部からmesh.geometryを差し替えず、更新が重なっても常に3つの帯として描く。
+AFRAME.registerGeometry('ar13-frame-slices', {
+  schema: {
+    width: {default: 1.8, min: 0}, height: {default: 3.2, min: 0},
+    topHeight: {default: 1.4, min: 0}, bottomHeight: {default: 0.9, min: 0}
+  },
+  init(data) { this.geometry = buildFrameSliceGeometry(data); }
+});
+
+let pendingFrameFitKey = '';
+let pendingFrameFitSince = 0;
+function fitFrameToViewport(force = false, now = null) {
   const camera = sceneEl.camera;
   const canvas = sceneEl.canvas;
   const frame = document.getElementById('frame-object');
@@ -454,8 +460,21 @@ function fitFrameToViewport(force = false) {
   const aspect = image.naturalWidth && image.naturalHeight ? image.naturalWidth / image.naturalHeight : 9 / 16;
   const key = [rect.left, rect.top, rect.width, rect.height,
     bounds.left, bounds.top, bounds.right, bounds.bottom, aspect,
-    ...camera.projectionMatrix.elements].map(value => Number(value).toFixed(6)).join(',');
-  if (!force && key === frameFitKey) return false;
+    ...camera.projectionMatrix.elements].map(value => Number(value).toFixed(4)).join(',');
+  if (!force && key === frameFitKey) {
+    pendingFrameFitKey = key;
+    pendingFrameFitSince = now === null ? 0 : now;
+    return false;
+  }
+  // 回転直後やカメラ起動時の一時的なサイズを描き直さず、500ms安定した値を使う。
+  if (!force && now !== null) {
+    if (pendingFrameFitKey !== key) {
+      pendingFrameFitKey = key;
+      pendingFrameFitSince = now;
+      return false;
+    }
+    if (now - pendingFrameFitSince < 500) return false;
+  }
 
   const pixelWidth = Math.min(availableWidth, availableHeight * aspect);
   const originalPixelHeight = pixelWidth / aspect;
@@ -468,14 +487,11 @@ function fitFrameToViewport(force = false) {
   const worldHeight = Math.abs(upperLeft.y - lowerRight.y);
   if (!(worldWidth > 0 && worldHeight > 0 && Number.isFinite(worldWidth + worldHeight))) return false;
   const originalWorldHeight = worldHeight * originalPixelHeight / pixelHeight;
-  frameSliceLayout = {
-    width: worldWidth, height: worldHeight,
+  frame.setAttribute('geometry', {
+    primitive: 'ar13-frame-slices', width: worldWidth, height: worldHeight,
     topHeight: originalWorldHeight * FRAME_SLICE_ROWS[1],
     bottomHeight: originalWorldHeight * (1 - FRAME_SLICE_ROWS[2])
-  };
-  frame.setAttribute('width', worldWidth);
-  frame.setAttribute('height', worldHeight);
-  applyFrameSlices();
+  });
   frame.object3D.position.copy(upperLeft).add(lowerRight).multiplyScalar(0.5);
   frame.object3D.rotation.set(0, 0, 0, 'YXZ');
   frame.object3D.scale.set(1, 1, 1);
@@ -490,7 +506,7 @@ let lastFrameFitCheck = -Infinity;
 function monitorFrameViewport(time) {
   if (time - lastFrameFitCheck >= 250) {
     lastFrameFitCheck = time;
-    fitFrameToViewport();
+    fitFrameToViewport(false, time);
   }
   window.requestAnimationFrame(monitorFrameViewport);
 }
@@ -557,7 +573,7 @@ arObjects.forEach(object => {
   function configureLayer() {
     const mesh = object.getObject3D('mesh');
     if (!mesh) return;
-    if (object.id === 'frame-object') applyFrameSlices();
+    if (object.id === 'frame-object') mesh.frustumCulled = false;
     const order = object.id === 'frame-object' ? 0 : 1;
     object.object3D.renderOrder = order;
     mesh.traverse(node => {
@@ -577,7 +593,6 @@ arObjects.forEach(object => {
   object.addEventListener('materialtextureloaded', configureLayer);
   object.addEventListener('componentchanged', event => {
     if (event.detail.name === 'material') configureLayer();
-    if (object.id === 'frame-object' && event.detail.name === 'geometry') applyFrameSlices();
   });
   configureLayer();
 });
