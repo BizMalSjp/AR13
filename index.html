@@ -31,14 +31,7 @@
       z-index: 1000;
     }
     /* 1本指の動作切り替え・初期状態へ戻すボタン */
-    #frame-size-controls {
-      display: flex;
-      flex-basis: 100%;
-      justify-content: flex-end;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-    #mode-btn, #reset-btn, #frame-larger-btn {
+    #mode-btn, #reset-btn {
       min-height: 44px;
       padding: 8px 14px;
       font-size: 14px;
@@ -117,9 +110,6 @@
   <div id="ar-controls" role="group" aria-label="AR画像の操作">
     <button id="mode-btn">1本指：移動</button>
     <button id="reset-btn">オブジェクトをもとに戻す</button>
-    <div id="frame-size-controls" role="group" aria-label="フレームのサイズ調整">
-      <button id="frame-larger-btn">＋ フレームを大きく</button>
-    </div>
   </div>
   <button id="snap-btn">写真を撮る</button>
 
@@ -514,15 +504,6 @@ function monitorFrameViewport(time) {
 }
 window.requestAnimationFrame(monitorFrameViewport);
 
-function resizeFrame(factor) {
-  finishGesture();
-  const frame = document.getElementById('frame-object');
-  const size = Math.max(0.2, Math.min(5, frame.object3D.scale.x * factor));
-  frame.object3D.scale.set(size, size, 1);
-  syncTransform(frame);
-  selectedObjectId = 'frame-object';
-}
-document.getElementById('frame-larger-btn').addEventListener('click', () => resizeFrame(1.15));
 
 document.getElementById('reset-btn').addEventListener('click', function() {
   gesture = null;
