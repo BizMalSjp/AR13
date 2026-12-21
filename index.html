@@ -12,6 +12,13 @@
       overflow: hidden;
       touch-action: none; /* ブラウザ標準のスクロールや引っ張りリフレッシュを禁止 */
     }
+    #viewport-insets {
+      position: fixed;
+      visibility: hidden;
+      pointer-events: none;
+      padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+        env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    }
     #ar-controls {
       position: fixed;
       top: max(12px, env(safe-area-inset-top));
@@ -104,6 +111,8 @@
   </style>
 </head>
 <body>
+
+  <div id="viewport-insets" aria-hidden="true"></div>
 
   <div id="ar-controls" role="group" aria-label="AR画像の操作">
     <button id="mode-btn">1本指：移動</button>
@@ -385,6 +394,72 @@ const initialPositions = {
 };
 let selectedObjectId = 'rabbit-object';
 
+// ARカメラの投影行列と、実際に見えている画面領域からフレームの初期サイズを決める。
+// 映像に合わせてcanvasが画面の外へ広がる端末でも、飾りとロゴを切らない。
+let frameFitKey = '';
+function fitFrameToViewport(force = false) {
+  const camera = sceneEl.camera;
+  const canvas = sceneEl.canvas;
+  const frame = document.getElementById('frame-object');
+  if (!camera || !canvas || !frame.getObject3D('mesh')) return false;
+  // 操作中のフレームを突然動かさず、指を離してから画面変更へ追従する。
+  if (gesture && gesture.object === frame) return false;
+  const rect = canvas.getBoundingClientRect();
+  const viewport = window.visualViewport;
+  const left = viewport ? viewport.offsetLeft : 0;
+  const top = viewport ? viewport.offsetTop : 0;
+  const width = viewport ? viewport.width : window.innerWidth;
+  const height = viewport ? viewport.height : window.innerHeight;
+  if (!(rect.width > 0 && rect.height > 0 && width > 0 && height > 0)) return false;
+  const insets = window.getComputedStyle(document.getElementById('viewport-insets'));
+  const padding = side => (parseFloat(insets[side]) || 0) + 8;
+  const bounds = {
+    left: Math.max(rect.left, left) + padding('paddingLeft'),
+    top: Math.max(rect.top, top) + padding('paddingTop'),
+    right: Math.min(rect.right, left + width) - padding('paddingRight'),
+    bottom: Math.min(rect.bottom, top + height) - padding('paddingBottom')
+  };
+  const availableWidth = bounds.right - bounds.left;
+  const availableHeight = bounds.bottom - bounds.top;
+  if (!(availableWidth > 0 && availableHeight > 0)) return false;
+  const image = objectImages['frame-object'];
+  const aspect = image.naturalWidth && image.naturalHeight ? image.naturalWidth / image.naturalHeight : 9 / 16;
+  const key = [rect.left, rect.top, rect.width, rect.height,
+    bounds.left, bounds.top, bounds.right, bounds.bottom, aspect,
+    ...camera.projectionMatrix.elements].map(value => Number(value).toFixed(6)).join(',');
+  if (!force && key === frameFitKey) return false;
+
+  const pixelWidth = Math.min(availableWidth, availableHeight * aspect);
+  const pixelHeight = pixelWidth / aspect;
+  const center = {x: (bounds.left + bounds.right) / 2, y: (bounds.top + bounds.bottom) / 2};
+  const upperLeft = pointOnDragPlane({x: center.x - pixelWidth / 2, y: center.y - pixelHeight / 2});
+  const lowerRight = pointOnDragPlane({x: center.x + pixelWidth / 2, y: center.y + pixelHeight / 2});
+  if (!upperLeft || !lowerRight) return false;
+  const worldWidth = Math.abs(lowerRight.x - upperLeft.x);
+  const worldHeight = Math.abs(upperLeft.y - lowerRight.y);
+  if (!(worldWidth > 0 && worldHeight > 0 && Number.isFinite(worldWidth + worldHeight))) return false;
+  frame.setAttribute('width', worldWidth);
+  frame.setAttribute('height', worldHeight);
+  frame.object3D.position.copy(upperLeft).add(lowerRight).multiplyScalar(0.5);
+  frame.object3D.rotation.set(0, 0, 0, 'YXZ');
+  frame.object3D.scale.set(1, 1, 1);
+  syncTransform(frame);
+  frameFitKey = key;
+  return true;
+}
+
+// ARのカメラ準備・向き変更・アドレスバー開閉に伴う投影の変更も拾う。
+// サイズが変わったときだけ適用し、普段の指操作や手動調整は上書きしない。
+let lastFrameFitCheck = -Infinity;
+function monitorFrameViewport(time) {
+  if (time - lastFrameFitCheck >= 250) {
+    lastFrameFitCheck = time;
+    fitFrameToViewport();
+  }
+  window.requestAnimationFrame(monitorFrameViewport);
+}
+window.requestAnimationFrame(monitorFrameViewport);
+
 function resizeFrame(factor) {
   finishGesture();
   const frame = document.getElementById('frame-object');
@@ -408,6 +483,7 @@ document.getElementById('reset-btn').addEventListener('click', function() {
   oneFingerMode = 'move';
   modeBtn.textContent = '1本指：移動';
   selectedObjectId = 'rabbit-object';
+  fitFrameToViewport(true);
 });
 
 window.addEventListener('touchstart', function(event) {
@@ -566,4 +642,3 @@ document.getElementById('save-btn').addEventListener('click', async function() {
 </script>
 </body>
 </html>
-
