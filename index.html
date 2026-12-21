@@ -412,7 +412,7 @@ function fitFrameToViewport(force = false) {
   const height = viewport ? viewport.height : window.innerHeight;
   if (!(rect.width > 0 && rect.height > 0 && width > 0 && height > 0)) return false;
   const insets = window.getComputedStyle(document.getElementById('viewport-insets'));
-  const padding = side => (parseFloat(insets[side]) || 0) + 8;
+  const padding = side => (parseFloat(insets[side]) || 0) + 1;
   const bounds = {
     left: Math.max(rect.left, left) + padding('paddingLeft'),
     top: Math.max(rect.top, top) + padding('paddingTop'),
